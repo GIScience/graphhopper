@@ -37,34 +37,45 @@ public class OSMFootNetworkTagParser implements RelationTagParser {
         registerNewEncodedValue.add(transformerRouteRelEnc = new EnumEncodedValue<>(getKey("foot", "route_relation"), RouteNetwork.class));
     }
 
+    // ORS-GH MOD START - lists like route=bicycle;foot and network=rcn;rwn have to give the same
+    // result as separate relations, so every value is handled as if it had a relation of its own
     @Override
     public IntsRef handleRelationTags(IntsRef relFlags, ReaderRelation relation) {
-        RouteNetwork oldFootNetwork = transformerRouteRelEnc.getEnum(false, relFlags);
-        RouteNetwork newFootNetwork = RouteNetwork.MISSING;
-        if (relation.hasTag("route", "hiking") || relation.hasTag("route", "foot")) {
-            String tag = Helper.toLowerCase(relation.getTag("network", ""));
-            if ("lwn".equals(tag)) {
-                newFootNetwork = RouteNetwork.LOCAL;
-            } else if ("rwn".equals(tag)) {
-                newFootNetwork = RouteNetwork.REGIONAL;
-            } else if ("nwn".equals(tag)) {
-                newFootNetwork = RouteNetwork.NATIONAL;
-            } else if ("iwn".equals(tag)) {
-                newFootNetwork = RouteNetwork.INTERNATIONAL;
-            } else {
-                newFootNetwork = RouteNetwork.LOCAL;
+        for (String route : relation.getTagValues("route")) {
+            switch (route.trim()) {
+                case "hiking", "foot" -> handleFootNetworks(relFlags, relation);
+                case "ferry" -> mergeNetwork(relFlags, RouteNetwork.FERRY);
+                case "bicycle", "inline_skates" -> mergeNetwork(relFlags, RouteNetwork.OTHER); // for wheelchair profile
             }
         }
-        if (relation.hasTag("route", "ferry")) {
-            newFootNetwork = RouteNetwork.FERRY;
-        }
-        if (relation.hasTag("route", "bicycle") || relation.hasTag("route", "inline_skates")) { // for wheelchair profile
-            newFootNetwork = RouteNetwork.OTHER;
-        }
-        if (newFootNetwork != RouteNetwork.MISSING && (oldFootNetwork == RouteNetwork.MISSING || oldFootNetwork.ordinal() > newFootNetwork.ordinal()))
-            transformerRouteRelEnc.setEnum(false, relFlags, newFootNetwork);
         return relFlags;
     }
+
+    private void handleFootNetworks(IntsRef relFlags, ReaderRelation relation) {
+        boolean hasFootNetwork = false;
+        for (String network : relation.getTagValues("network")) {
+            RouteNetwork footNetwork = switch (Helper.toLowerCase(network.trim())) {
+                case "lwn" -> RouteNetwork.LOCAL;
+                case "rwn" -> RouteNetwork.REGIONAL;
+                case "nwn" -> RouteNetwork.NATIONAL;
+                case "iwn" -> RouteNetwork.INTERNATIONAL;
+                default -> RouteNetwork.MISSING; // e.g. the network of another mode in the list
+            };
+            if (footNetwork != RouteNetwork.MISSING) {
+                mergeNetwork(relFlags, footNetwork);
+                hasFootNetwork = true;
+            }
+        }
+        if (!hasFootNetwork)
+            mergeNetwork(relFlags, RouteNetwork.LOCAL);
+    }
+
+    private void mergeNetwork(IntsRef relFlags, RouteNetwork newFootNetwork) {
+        RouteNetwork oldFootNetwork = transformerRouteRelEnc.getEnum(false, relFlags);
+        if (oldFootNetwork == RouteNetwork.MISSING || oldFootNetwork.ordinal() > newFootNetwork.ordinal())
+            transformerRouteRelEnc.setEnum(false, relFlags, newFootNetwork);
+    }
+    // ORS-GH MOD END
 
     @Override
     public void createEncodedValues(EncodedValueLookup lookup, List<EncodedValue> registerNewEncodedValue) {

@@ -37,38 +37,47 @@ public class OSMBikeNetworkTagParser implements RelationTagParser {
         registerNewEncodedValue.add(transformerRouteRelEnc = new EnumEncodedValue<>(getKey("bike", "route_relation"), RouteNetwork.class));
     }
 
+    // ORS-GH MOD START - lists like route=bicycle;foot and network=rcn;rwn have to give the same
+    // result as separate relations, so every value is handled as if it had a relation of its own
     @Override
     public IntsRef handleRelationTags(IntsRef relFlags, ReaderRelation relation) {
-        RouteNetwork oldBikeNetwork = transformerRouteRelEnc.getEnum(false, relFlags);
-        RouteNetwork newBikeNetwork = RouteNetwork.MISSING;
-        if (relation.hasTag("route", "bicycle")) {
-            String tag = Helper.toLowerCase(relation.getTag("network", ""));
-            if ("lcn".equals(tag)) {
-                newBikeNetwork = RouteNetwork.LOCAL;
-            } else if ("rcn".equals(tag)) {
-                newBikeNetwork = RouteNetwork.REGIONAL;
-            } else if ("ncn".equals(tag)) {
-                newBikeNetwork = RouteNetwork.NATIONAL;
-            } else if ("icn".equals(tag)) {
-                newBikeNetwork = RouteNetwork.INTERNATIONAL;
-            } else if ("mtb".equals(tag)) {
-                newBikeNetwork = RouteNetwork.MTB;
-            } else if ("deprecated".equals(tag)) {
-                newBikeNetwork = RouteNetwork.DEPRECATED;
-            } else {
-                newBikeNetwork = RouteNetwork.LOCAL;
+        for (String route : relation.getTagValues("route")) {
+            switch (route.trim()) {
+                case "bicycle" -> handleBikeNetworks(relFlags, relation);
+                case "ferry" -> mergeNetwork(relFlags, RouteNetwork.FERRY);
+                case "mtb" -> mergeNetwork(relFlags, RouteNetwork.OTHER); // for MTB profile
             }
         }
-        if (relation.hasTag("route", "ferry")) {
-            newBikeNetwork = RouteNetwork.FERRY;
-        }
-        if (relation.hasTag("route", "mtb")) { // for MTB profile
-            newBikeNetwork = RouteNetwork.OTHER;
-        }
-        if (newBikeNetwork != RouteNetwork.MISSING && (oldBikeNetwork == RouteNetwork.MISSING || oldBikeNetwork.ordinal() > newBikeNetwork.ordinal()))
-            transformerRouteRelEnc.setEnum(false, relFlags, newBikeNetwork);
         return relFlags;
     }
+
+    private void handleBikeNetworks(IntsRef relFlags, ReaderRelation relation) {
+        boolean hasBikeNetwork = false;
+        for (String network : relation.getTagValues("network")) {
+            RouteNetwork bikeNetwork = switch (Helper.toLowerCase(network.trim())) {
+                case "lcn" -> RouteNetwork.LOCAL;
+                case "rcn" -> RouteNetwork.REGIONAL;
+                case "ncn" -> RouteNetwork.NATIONAL;
+                case "icn" -> RouteNetwork.INTERNATIONAL;
+                case "mtb" -> RouteNetwork.MTB;
+                case "deprecated" -> RouteNetwork.DEPRECATED;
+                default -> RouteNetwork.MISSING; // e.g. the network of another mode in the list
+            };
+            if (bikeNetwork != RouteNetwork.MISSING) {
+                mergeNetwork(relFlags, bikeNetwork);
+                hasBikeNetwork = true;
+            }
+        }
+        if (!hasBikeNetwork)
+            mergeNetwork(relFlags, RouteNetwork.LOCAL);
+    }
+
+    private void mergeNetwork(IntsRef relFlags, RouteNetwork newBikeNetwork) {
+        RouteNetwork oldBikeNetwork = transformerRouteRelEnc.getEnum(false, relFlags);
+        if (oldBikeNetwork == RouteNetwork.MISSING || oldBikeNetwork.ordinal() > newBikeNetwork.ordinal())
+            transformerRouteRelEnc.setEnum(false, relFlags, newBikeNetwork);
+    }
+    // ORS-GH MOD END
 
     @Override
     public void createEncodedValues(EncodedValueLookup lookup, List<EncodedValue> registerNewEncodedValue) {
